@@ -38,6 +38,10 @@ data/                      microdados (fora do Git)
 tests/                     testes automatizados
 ```
 
+## Consistência entre as saídas
+
+`indicadores.py` é a fonte única das tabelas. Análise, gráficos, Excel e dashboard usam as mesmas; no dashboard elas respeitam os filtros.
+
 ## Critérios de cálculo
 
 - **Peso:** estimativas ponderadas por `V1028`. Ao juntar trimestres, o total de pessoas é a média por trimestre.

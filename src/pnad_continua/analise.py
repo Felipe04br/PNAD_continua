@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 from pnad_continua import estatisticas as pnad
-from pnad_continua import graficos
+from pnad_continua import graficos, indicadores
 
 
 def main(argv=None):
@@ -21,21 +21,13 @@ def main(argv=None):
     df = pnad.carregar(args.csv)
     pd.options.display.float_format = "{:,.2f}".format
 
-    gerais = {
-        "Idade": pnad.estatisticas(df, "V2009"),
-        "Horas habituais": pnad.estatisticas(df, "V4039"),
-        "Horas efetivas": pnad.estatisticas(df, "V4039C"),
-        "Renda do trabalho (> 0)": pnad.estatisticas(pnad.com_renda(df), "Renda"),
-    }
     print("\n--- Estatísticas ponderadas ---")
-    print(pd.DataFrame(gerais).T)
-    for titulo, grupo in [("sexo", "Sexo"), ("cor ou raça", "Raca"),
-                          ("curso mais elevado", "Instrucao"), ("setor", "Setor")]:
-        print(f"\n--- Renda do trabalho por {titulo} ---")
-        print(pnad.renda_por_grupo(df, grupo))
-
+    print(indicadores.resumo(df))
     args.saida.mkdir(parents=True, exist_ok=True)
-    for nome, figura in graficos.todos(df):
-        figura.savefig(args.saida / f"{nome}.png", dpi=120)
+    for indicador in indicadores.calcular(df):
+        print(f"\n--- {indicador.titulo} ({indicador.base}) ---")
+        print(indicador.tabela)
+        figura = graficos.figura(indicador)
+        figura.savefig(args.saida / f"{indicador.chave}.png", dpi=120)
         plt.close(figura)
     print(f"\nGráficos salvos em {args.saida.resolve()}")
