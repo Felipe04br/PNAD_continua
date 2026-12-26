@@ -1,10 +1,11 @@
-# created by virtualenv automatically
-# Configurações da IDE (JetBrains/PyCharm)
-.idea/
-
-# Configurações da IDE (Visual Studio Code)
-.vscode/
-
-# Ambiente virtual do Python
+__pycache__/
+*.egg-info/
 .venv/
-
+data/*
+!data/.gitkeep
+*.zip
+Banco_de_dados.csv
+*.xlsx
+graficos/
+.idea/
+.vscode/
