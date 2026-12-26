@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.venv/
+data/*
+!data/.gitkeep
+*.zip
+Banco_de_dados.csv
+*.xlsx
+graficos/
+.idea/
+.vscode/
