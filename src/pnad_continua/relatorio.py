@@ -9,6 +9,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 from openpyxl.drawing.image import Image
+from openpyxl.utils import get_column_letter
 
 from pnad_continua import estatisticas as pnad
 from pnad_continua import graficos, indicadores
@@ -58,13 +59,14 @@ def salvar(df, destino):
             aba = excel.sheets[indicador.chave]
             aba["A1"], aba["A2"] = indicador.titulo, indicador.base
             aba.column_dimensions["A"].width = 45
-            for letra in "BCD":
+            for letra in "BCDEFGH"[: len(indicador.tabela.columns)]:
                 aba.column_dimensions[letra].width = 14
             figura = graficos.figura(indicador)
             imagem = io.BytesIO()
             figura.savefig(imagem, format="png", dpi=80)
             plt.close(figura)
-            aba.add_image(Image(imagem), "F2")
+            depois = get_column_letter(len(indicador.tabela.columns) + 3)
+            aba.add_image(Image(imagem), f"{depois}2")  # ao lado, sem cobrir a tabela
 
 
 def main(argv=None):

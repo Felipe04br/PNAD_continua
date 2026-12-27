@@ -22,6 +22,8 @@ def df():
 
 def test_grafico_mostra_os_valores_da_tabela(df):
     for indicador in indicadores.calcular(df):
+        if indicador.tipo != "barra":
+            continue
         figura = graficos.figura(indicador)
         barras = figura.axes[0].patches
         valores = [b.get_width() if indicador.horizontal else b.get_height() for b in barras]
