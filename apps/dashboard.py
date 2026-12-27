@@ -1,22 +1,17 @@
 """Dashboard Streamlit. Execute com: pnad dashboard"""
-import io
-
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
+from pnad_continua import destaques, graficos_interativos, indicadores
 from pnad_continua import estatisticas as pnad
-from pnad_continua import graficos
 
 ABAS = {
-    "Renda": ["faixas_rendimento", "mediana_sexo"],
-    "Escolaridade": ["mediana_instrucao", "populacao_instrucao"],
-    "Demografia": ["idade", "populacao_raca", "horas_habituais"],
-    "Setores (CNAE)": ["setores_ocupacao", "setores_renda"],
-    "Desigualdade": ["mediana_raca"],
+    "Renda": ["faixas_rendimento", "mediana_sexo", "hora_sexo", "evolucao_sexo"],
+    "Escolaridade": ["faixas_por_curso", "mediana_instrucao", "hora_instrucao", "populacao_instrucao"],
+    "Demografia": ["piramide_etaria", "renda_idade", "idade", "populacao_raca", "horas_habituais"],
+    "Setores (CNAE)": ["setores_dispersao", "saude_comparacao", "mulheres_setor",
+                       "setores_ocupacao", "setores_renda"],
+    "Desigualdade": ["lorenz", "calor_raca_sexo", "decimos_renda", "razao_sexo_instrucao", "media_raca"],
 }
 
 
@@ -59,36 +54,35 @@ def mostrar_indicadores(df):
 
 
 def mostrar_graficos(df):
-    figuras = dict(graficos.todos(df))
-    for aba, nomes in zip(st.tabs(list(ABAS)), ABAS.values(), strict=True):
+    disponiveis = {i.chave: i for i in indicadores.calcular(df)}
+    frases = destaques.gerar(disponiveis.values())
+    for aba, (nome, chaves) in zip(st.tabs(list(ABAS)), ABAS.items(), strict=True):
         with aba:
-            for nome in nomes:
-                if nome not in figuras:
-                    st.info(f"Dados insuficientes para o gráfico “{nome}”.")
+            if frases[nome]:
+                texto = "\n".join(f"- {frase}" for frase in frases[nome])
+                st.info(texto.replace("$", "\\$"))  # "$" sozinho viraria fórmula
+            for chave in chaves:
+                if chave not in disponiveis:
+                    st.caption(f"Sem dados suficientes para o gráfico “{chave}” com estes filtros.")
                     continue
-                st.pyplot(figuras[nome])
-                imagem = io.BytesIO()
-                figuras[nome].savefig(imagem, format="png", bbox_inches="tight")
-                st.download_button("📥 Baixar PNG", imagem.getvalue(), f"{nome}.png",
-                                   "image/png", key=f"png_{nome}")
-    plt.close("all")  # evita acumular figuras na memória a cada interação
+                indicador = disponiveis[chave]
+                st.plotly_chart(
+                    graficos_interativos.figura(indicador),
+                    key=f"grafico_{chave}",
+                    config={"displaylogo": False, "toImageButtonOptions": {"filename": chave, "scale": 2}},
+                )
+                with st.expander("Ver tabela"):
+                    st.dataframe(indicador.tabela.round(2))
+                    st.download_button("📥 Baixar CSV", indicador.tabela.to_csv().encode("utf-8-sig"),
+                                       f"{chave}.csv", "text/csv", key=f"csv_{chave}")
 
 
 def mostrar_tabelas(df):
-    st.subheader("Tabelas")
-    gerais = pd.DataFrame({
-        "Idade": pnad.estatisticas(df, "V2009"),
-        "Renda do trabalho (> 0)": pnad.estatisticas(pnad.com_renda(df), "Renda"),
-    }).T
-    por_instrucao = pnad.renda_por_grupo(df, "Instrucao")
-    for titulo, tabela, arquivo in [
-        ("Estatísticas descritivas", gerais, "estatisticas_globais.csv"),
-        ("Renda por curso mais elevado", por_instrucao, "renda_por_instrucao.csv"),
-    ]:
-        st.markdown(f"##### {titulo}")
-        st.dataframe(tabela.round(2))
-        st.download_button("📥 Baixar CSV", tabela.to_csv().encode("utf-8-sig"),
-                           arquivo, "text/csv", key=arquivo)
+    st.subheader("Estatísticas descritivas")
+    tabela = indicadores.resumo(df)
+    st.dataframe(tabela.round(2))
+    st.download_button("📥 Baixar CSV", tabela.to_csv().encode("utf-8-sig"),
+                       "estatisticas_globais.csv", "text/csv", key="csv_resumo")
 
 
 def main():

@@ -38,6 +38,26 @@ data/                      microdados (fora do Git)
 tests/                     testes automatizados
 ```
 
+## Consistência entre as saídas
+
+`indicadores.py` é a fonte única das tabelas. Análise, gráficos, Excel e dashboard usam as mesmas; no dashboard elas respeitam os filtros.
+
+No dashboard os gráficos são interativos (Plotly): passe o mouse para ver os valores, arraste para ampliar e use o ícone de câmera para salvar em PNG.
+
+## Análises por aba
+
+| Aba | Perguntas |
+|---|---|
+| Renda | Como a população se distribui por faixa? A diferença entre os sexos se mantém por hora trabalhada? |
+| Escolaridade | Quanto a renda mensal e por hora varia conforme o curso? |
+| Demografia | Como a renda muda com a idade? |
+| Setores | Como a saúde se compara aos demais? Onde há mais mulheres? |
+| Desigualdade | Quanto da renda fica com cada décimo? Há diferença entre sexos com o mesmo curso? |
+
+Gráficos cruzados: evolução por sexo (linhas), faixas de renda por curso (barras empilhadas), pirâmide etária, setores por presença feminina e renda (bolhas), cor ou raça e sexo (mapa de calor) e curva de Lorenz com índice de Gini.
+
+As frases de destaque são recalculadas conforme os filtros. São comparações **brutas**: não controlam outros fatores nem testam significância, portanto não indicam causa.
+
 ## Critérios de cálculo
 
 - **Peso:** estimativas ponderadas por `V1028`. Ao juntar trimestres, o total de pessoas é a média por trimestre.
