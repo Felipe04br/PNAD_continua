@@ -7,5 +7,6 @@ data/*
 Banco_de_dados.csv
 *.xlsx
 graficos/
+
 .idea/
 .vscode/

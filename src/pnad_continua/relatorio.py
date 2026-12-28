@@ -11,50 +11,62 @@ import pandas as pd
 from openpyxl.drawing.image import Image
 from openpyxl.utils import get_column_letter
 
-from pnad_continua import estatisticas as pnad
-from pnad_continua import graficos, indicadores
+from pnad_continua import banco, graficos, indicadores
 
-NUMERICAS = {"Idade": "V2009", "Horas habituais": "V4039", "Horas efetivas": "V4039C",
-             "Renda do trabalho": "Renda"}
+NUMERICAS = {"Idade": ("idade", "TRUE"), "Horas habituais": ("horas", "TRUE"),
+             "Horas efetivas": ("horas_efetivas", "TRUE"), "Renda do trabalho": ("renda", "renda > 0")}
 CATEGORICAS = {"Sexo": "Sexo", "Cor ou raça": "Raca"}
+# (tipo do registro, colunas de agrupamento, rótulos de Ano e Trimestre)
+RECORTES = [("Trimestral", ("Ano", "Trimestre"), {}),
+            ("Consolidado Anual", ("Ano",), {"Trimestre": "Todos"}),
+            ("Total do Banco", (), {"Ano": "TOTAL", "Trimestre": "GERAL"})]
 
 
-def recortes(df):
-    for (ano, tri), parte in df.groupby(["Ano", "Trimestre"]):
-        yield "Trimestral", ano, tri, parte
-    for ano, parte in df.groupby("Ano"):
-        yield "Consolidado Anual", ano, "Todos", parte
-    yield "Total do Banco", "TOTAL", "GERAL", df
-
-
-def gerar_relatorio(df):
+def gerar_relatorio(con):
     numericas, categoricas = [], []
-    for tipo, ano, tri, parte in recortes(df):
-        base = {"Tipo_Registro": tipo, "Ano": ano, "Trimestre": tri}
-        for rotulo, coluna in NUMERICAS.items():
-            dados = pnad.com_renda(parte) if coluna == "Renda" else parte
-            e = pnad.estatisticas(dados, coluna)
-            moda = dados.groupby(coluna)[pnad.PESO].sum()
-            numericas.append({**base, "Variável": rotulo, "Registros": e["Registros"],
-                              "Média": e["Média"], "Mediana": e["Mediana"],
-                              "Moda": moda.idxmax() if not moda.empty else None})
+    for tipo, grupos, fixos in RECORTES:
+        chaves = "".join(f"{g}, " for g in grupos)
+        particao = f"PARTITION BY {', '.join(grupos)}" if grupos else ""
+        for rotulo, (coluna, onde) in NUMERICAS.items():
+            tabela = banco.estatisticas(con, coluna, grupos, onde)
+            moda = con.execute(f"""
+                SELECT {chaves} {coluna} AS "Moda" FROM recorte
+                WHERE {coluna} IS NOT NULL AND peso IS NOT NULL AND {onde}
+                GROUP BY {chaves} {coluna}
+                QUALIFY row_number() OVER ({particao} ORDER BY SUM(peso) DESC, {coluna}) = 1
+            """).df()
+            tabela = tabela.merge(moda, on=list(grupos)) if grupos else tabela.assign(
+                Moda=moda["Moda"].iloc[0] if len(moda) else None)
+            tabela = tabela[[*grupos, "Registros", "Média", "Mediana", "Moda"]]
+            numericas.append(tabela.assign(Tipo_Registro=tipo, Variável=rotulo, **fixos))
         for rotulo, coluna in CATEGORICAS.items():
-            pesos = parte.groupby(coluna)[pnad.PESO].sum()
-            for categoria, peso in pesos.items():
-                categoricas.append({**base, "Variável": rotulo, "Categoria": categoria,
-                                    "Percentual": round(100 * peso / pesos.sum(), 2),
-                                    "É a moda": "Sim" if categoria == pesos.idxmax() else ""})
-    return pd.DataFrame(numericas), pd.DataFrame(categoricas)
+            tabela = con.execute(f"""
+                SELECT {chaves} {coluna} AS "Categoria",
+                       round(100 * SUM(peso) / SUM(SUM(peso)) OVER ({particao}), 2) AS "Percentual"
+                FROM recorte WHERE peso IS NOT NULL
+                GROUP BY {chaves} {coluna} ORDER BY {chaves} {coluna}
+            """).df()
+            maior = (tabela.groupby(list(grupos))["Percentual"].transform("max") if grupos
+                     else tabela["Percentual"].max())
+            tabela["É a moda"] = (tabela["Percentual"] == maior).map({True: "Sim", False: ""})
+            categoricas.append(tabela.assign(Tipo_Registro=tipo, Variável=rotulo, **fixos))
+
+    def juntar(partes):
+        todas = pd.concat([p.astype(object) for p in partes], ignore_index=True)
+        primeiras = ["Tipo_Registro", "Ano", "Trimestre", "Variável"]
+        return todas[primeiras + [c for c in todas.columns if c not in primeiras]].infer_objects()
+
+    return juntar(numericas), juntar(categoricas)
 
 
-def salvar(df, destino):
+def salvar(con, destino):
     """Grava as tabelas por período e uma aba com tabela e gráfico para cada indicador."""
-    numericas, categoricas = gerar_relatorio(df)
+    numericas, categoricas = gerar_relatorio(con)
     with pd.ExcelWriter(destino, engine="openpyxl") as excel:
-        indicadores.resumo(df).to_excel(excel, sheet_name="Resumo")
+        indicadores.resumo(con).to_excel(excel, sheet_name="Resumo")
         numericas.to_excel(excel, sheet_name="Numéricas", index=False)
         categoricas.to_excel(excel, sheet_name="Categóricas", index=False)
-        for indicador in indicadores.calcular(df):
+        for indicador in indicadores.calcular(con):
             indicador.tabela.to_excel(excel, sheet_name=indicador.chave, startrow=3)
             aba = excel.sheets[indicador.chave]
             aba["A1"], aba["A2"] = indicador.titulo, indicador.base
@@ -71,9 +83,9 @@ def salvar(df, destino):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="pnad relatorio", description=__doc__)
-    parser.add_argument("--csv", type=Path, default=pnad.CSV_PADRAO)
+    parser.add_argument("--banco", type=Path, help="padrão: data/pnad.duckdb")
     parser.add_argument("--saida", type=Path, default=Path("Relatorio_PNAD_Segmentado.xlsx"))
     args = parser.parse_args(argv)
 
-    salvar(pnad.carregar(args.csv), args.saida)
+    salvar(banco.abrir(args.banco), args.saida)
     print(f"Relatório gerado em {args.saida.resolve()}")

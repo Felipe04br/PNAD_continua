@@ -4,27 +4,25 @@ from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")  # funciona sem tela (Codespaces, servidor)
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from pnad_continua import estatisticas as pnad
-from pnad_continua import graficos, indicadores
+from pnad_continua import banco, graficos, indicadores
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="pnad analise", description=__doc__)
-    parser.add_argument("--csv", type=Path, default=pnad.CSV_PADRAO)
+    parser.add_argument("--banco", type=Path, help="padrão: data/pnad.duckdb")
     parser.add_argument("--saida", type=Path, default=Path("graficos"))
     args = parser.parse_args(argv)
 
-    df = pnad.carregar(args.csv)
+    con = banco.abrir(args.banco)
     pd.options.display.float_format = "{:,.2f}".format
-
     print("\n--- Estatísticas ponderadas ---")
-    print(indicadores.resumo(df))
+    print(indicadores.resumo(con))
     args.saida.mkdir(parents=True, exist_ok=True)
-    for indicador in indicadores.calcular(df):
+    for indicador in indicadores.calcular(con):
         print(f"\n--- {indicador.titulo} ({indicador.base}) ---")
         print(indicador.tabela)
         figura = graficos.figura(indicador)

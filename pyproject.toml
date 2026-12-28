@@ -4,17 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pnad-continua"
-version = "0.2.0"
+version = "3.0.0.dev0"
 description = "Análise dos microdados da PNAD Contínua (IBGE)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "duckdb>=1.1",
     "matplotlib>=3.8",
-    "numpy>=1.26",
     "openpyxl>=3.1",
     "pandas>=2.2",
     "plotly>=5.20",
-    "streamlit>=1.40",
+    "streamlit>=1.53",
 ]
 
 [project.optional-dependencies]

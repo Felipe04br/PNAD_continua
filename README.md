@@ -1,6 +1,15 @@
-# 📥 Extrator e Analisador de Microdados PNAD Contínua
+# 📊 PNAD Contínua — versão DuckDB 🦆
 
-Pipeline em Python que baixa os microdados trimestrais da PNAD Contínua (IBGE), filtra uma UF (padrão: Bahia, código 29) e gera estatísticas, gráficos, relatório Excel e dashboard.
+> ## 🦆 O que muda nesta branch
+> Os cálculos passaram de pandas para **SQL com DuckDB**, e o projeto ganhou escala e análises novas.
+>
+> | | Branch anterior | Esta branch (`duckdb`) |
+> |---|---|---|
+> | Cálculos | pandas | **SQL (DuckDB)** |
+> | Abrangência | uma UF por vez | **várias UFs ou o Brasil inteiro** |
+> | Armazenamento | um CSV | **um Parquet por trimestre** mais um banco `.duckdb` |
+> | Download interrompido | recomeça tudo | **aproveita os trimestres prontos** |
+> | Análises exclusivas | — | **evolução da renda e das pessoas com renda, saúde por atividade, UFs, capital** |
 
 ## Instalação
 
@@ -11,63 +20,63 @@ pip install -r requirements.txt    # versões testadas (Python 3.12+)
 pip install -e ".[dev]"
 ```
 
-A instalação com `-e` é necessária: o programa localiza `data/` e `apps/` a partir da pasta do projeto.
-
 ## Como executar
 
 ```bash
-pnad extrair                       # 2023 a 2025, todos os trimestres
-pnad extrair --anos 2025 --trimestres 1 2 --uf 26
-pnad analise                       # tabelas e gráficos (pasta graficos/)
-pnad relatorio                     # Relatorio_PNAD_Segmentado.xlsx
+pnad extrair                       # Bahia, 2023 a 2025
+pnad extrair --uf 29 26 23         # BA, PE e CE
+pnad extrair --uf BR               # Brasil inteiro (download e processamento bem maiores)
+pnad analise                       # tabelas e gráficos
+pnad relatorio                     # Excel
 pnad dashboard
 ```
 
-O CSV fica em `data/Banco_de_dados.csv`. Se você já tem um, mova-o para lá.
+### Regra de funcionamento
 
-Verificações: `pytest` e `ruff check .`
+Análise, relatório, dashboard e notebook **só funcionam com o `data/pnad.duckdb` pronto**:
 
-## Estrutura
+- o banco só é gerado quando **todos os trimestres pedidos** são extraídos;
+- se algum falhar, rode de novo: os prontos são aproveitados;
+- um banco já existente continua valendo se uma nova extração falhar;
+- se o banco já existe, não é preciso internet nem os arquivos Parquet.
+
+O CSV das versões anteriores não é mais aceito. Todos os trimestres precisam ter as mesmas UFs.
+Antes de extrair de novo, feche o dashboard (no Windows, um arquivo aberto não pode ser substituído).
+
+## Arquitetura
 
 ```
-apps/dashboard.py          interface Streamlit
-notebooks/exploracao.ipynb uso interativo
-src/pnad_continua/         extração, estatísticas, gráficos, relatório e CLI
-src/pnad_continua/referencia/  tabelas CNAE em CSV
-data/                      microdados (fora do Git)
-tests/                     testes automatizados
+FTP do IBGE → Parquet → (extração completa) → data/pnad.duckdb → indicadores.py → gráficos, Excel, dashboard
 ```
 
-## Consistência entre as saídas
-
-`indicadores.py` é a fonte única das tabelas. Análise, gráficos, Excel e dashboard usam as mesmas; no dashboard elas respeitam os filtros.
-
-No dashboard os gráficos são interativos (Plotly): passe o mouse para ver os valores, arraste para ampliar e use o ícone de câmera para salvar em PNG.
-
-## Análises por aba
-
-| Aba | Perguntas |
+| Arquivo | Conteúdo |
 |---|---|
-| Renda | Como a população se distribui por faixa? A diferença entre os sexos se mantém por hora trabalhada? |
-| Escolaridade | Quanto a renda mensal e por hora varia conforme o curso? |
-| Demografia | Como a renda muda com a idade? |
-| Setores | Como a saúde se compara aos demais? Onde há mais mulheres? |
-| Desigualdade | Quanto da renda fica com cada décimo? Há diferença entre sexos com o mesmo curso? |
+| `banco.py` | criação e leitura do banco, filtros e estatísticas em SQL |
+| `indicadores.py` | fonte única das tabelas |
+| `extracao.py` | download e recorte das colunas em SQL |
+| `rotulos.py`, `cnae.py`, `layout.py` | referências e posições das variáveis |
 
-Gráficos cruzados: evolução por sexo (linhas), faixas de renda por curso (barras empilhadas), pirâmide etária, setores por presença feminina e renda (bolhas), cor ou raça e sexo (mapa de calor) e curva de Lorenz com índice de Gini.
+Consulta direta, em um notebook:
 
-As frases de destaque são recalculadas conforme os filtros. São comparações **brutas**: não controlam outros fatores nem testam significância, portanto não indicam causa.
+```python
+from pnad_continua import banco
+con = banco.abrir()
+con.sql("SELECT UF, COUNT(*) FROM base GROUP BY UF").df()
+```
 
-## Critérios de cálculo
+## Dashboard
 
-- **Peso:** estimativas ponderadas por `V1028`. Ao juntar trimestres, o total de pessoas é a média por trimestre.
-- **Renda:** rendimento **efetivo** de todos os trabalhos (`V403412`, `V403422`, `V405112`, `V405122`, `V405912`, `V405922`). Não inclui aposentadorias nem outras fontes. Média e mediana consideram apenas renda maior que zero.
-- **Salário mínimo:** o do ano de cada registro.
-- **Horas:** `V4039` são as habituais e `V4039C` as efetivas.
-- **Escolaridade:** `V3009A` é o curso mais elevado *frequentado* (não necessariamente concluído) e não é informado para quem está estudando.
+Gráficos interativos (Plotly) e frases de destaque recalculadas conforme os filtros. Abas: Renda, Escolaridade, Demografia, Setores, Desigualdade, Evolução, Saúde e Território, com linhas, barras empilhadas, pirâmide etária, bolhas, mapa de calor e curva de Lorenz. As comparações são brutas e não indicam causa.
 
-## Limitações
+**Vindo da versão anterior desta branch?** O banco ganhou colunas: rode `pnad extrair` de novo (os Parquet já baixados são aproveitados).
 
-- Valores nominais, sem deflacionar.
-- Não calcula erro amostral nem intervalos de confiança.
-- Registros não são pessoas únicas: a PNAD revisita o mesmo domicílio em trimestres diferentes.
+## Critérios e limitações
+
+- Estimativas ponderadas por `V1028`; ao juntar trimestres, o total de pessoas é a média por trimestre.
+- Renda = rendimento efetivo de todos os trabalhos, **nominal** (a evolução no tempo inclui a inflação).
+- Comparações de renda omitem grupos com menos de 30 registros.
+- Saúde = CNAE 86 (atenção à saúde humana) e 48071, que reúne comércio de produtos farmacêuticos, médicos e cosméticos, não só farmácias.
+- `V3009A` é o curso mais elevado frequentado e não é informado para quem está estudando.
+- Não calcula erro amostral.
+
+Testes: `pytest` e `ruff check .`

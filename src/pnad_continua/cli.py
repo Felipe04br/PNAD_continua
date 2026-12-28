@@ -2,12 +2,12 @@
 import subprocess
 import sys
 
-from pnad_continua.estatisticas import RAIZ
+from pnad_continua.rotulos import RAIZ
 
 AJUDA = """uso: pnad <comando> [opções]
 
 comandos:
-  extrair     baixa os microdados e gera data/Banco_de_dados.csv
+  extrair     baixa os microdados e extrai tudo e gera data/pnad.duckdb
   analise     imprime as tabelas e salva os gráficos
   relatorio   gera o relatório Excel
   dashboard   abre o dashboard no navegador
@@ -34,5 +34,11 @@ def main(argv=None):
     else:
         print(f"Comando desconhecido: {comando}\n\n{AJUDA}", file=sys.stderr)
         return 2
-    executar(resto)
+    from pnad_continua.banco import BancoIndisponivel
+
+    try:
+        executar(resto)
+    except BancoIndisponivel as erro:
+        print(erro, file=sys.stderr)
+        return 1
     return 0

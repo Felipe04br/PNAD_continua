@@ -1,4 +1,5 @@
 # Versões testadas (exigem Python 3.12 ou superior)
+duckdb==2.0.1
 matplotlib==3.11.2
 numpy==2.5.5
 openpyxl==3.1.5

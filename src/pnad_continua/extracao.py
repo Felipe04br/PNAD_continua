@@ -1,15 +1,15 @@
-"""Baixa os microdados trimestrais da PNAD Contínua e gera o Banco_de_dados.csv."""
+"""Baixa os microdados e, se todos os trimestres derem certo, gera o banco DuckDB."""
 import argparse
 import ftplib
-import io
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 
-import pandas as pd
+import duckdb
 
-from pnad_continua.cnae import CNAE_MACRO, CNAE_MICRO
-from pnad_continua.estatisticas import CSV_PADRAO
+from pnad_continua import rotulos as r
+from pnad_continua.banco import construir, literal
 from pnad_continua.layout import LAYOUT
 
 FTP_HOST = "ftp.ibge.gov.br"
@@ -19,12 +19,11 @@ ANOS_PADRAO = [2023, 2024, 2025]
 
 
 def escolher_arquivo(arquivos, ano, trimestre):
-    """Localiza o zip pelo nome (PNADC_TTAAAA...), e não pela posição na lista."""
     prefixo = f"PNADC_{trimestre:02d}{ano}"
     candidatos = sorted(a for a in arquivos if a.startswith(prefixo) and a.endswith(".zip"))
     if not candidatos:
         raise FileNotFoundError(f"Não há arquivo para {ano} T{trimestre} no servidor.")
-    return candidatos[-1]  # a revisão mais recente
+    return candidatos[-1]
 
 
 def baixar(ano, trimestre, pasta):
@@ -39,46 +38,69 @@ def baixar(ano, trimestre, pasta):
     return destino
 
 
-def ler_zip(caminho_zip, uf):
-    """Filtra a UF lendo direto de dentro do zip, sem extrair o TXT do Brasil."""
-    codigo = uf.encode()
-    with zipfile.ZipFile(caminho_zip) as z:
-        nome_txt = next(n for n in z.namelist() if n.lower().endswith(".txt"))
-        with z.open(nome_txt) as txt:
-            linhas = b"".join(linha for linha in txt if linha[5:7] == codigo)
-    if not linhas:
-        raise ValueError(f"Nenhum registro da UF {uf} em {caminho_zip.name}.")
-    return pd.read_fwf(
-        io.BytesIO(linhas),
-        colspecs=[(inicio - 1, inicio - 1 + tamanho) for _, inicio, tamanho in LAYOUT],
-        names=[nome for nome, _, _ in LAYOUT],
-        dtype=str,
-        encoding="latin-1",
-    )
+def zip_para_parquet(caminho_zip, destino, ufs):
+    """O DuckDB recorta as colunas de largura fixa direto do TXT. Retorna o nº de linhas."""
+    with tempfile.TemporaryDirectory() as pasta:
+        txt = Path(pasta) / "dados.txt"
+        with zipfile.ZipFile(caminho_zip) as z:
+            nome = next(n for n in z.namelist() if n.lower().endswith(".txt"))
+            with z.open(nome) as origem, open(txt, "wb") as saida:
+                shutil.copyfileobj(origem, saida)
+        colunas = ", ".join(f'nullif(trim(substr(linha, {i}, {t})), \'\') AS "{n}"'
+                            for n, i, t in LAYOUT)
+        filtro = f"substr(linha, 6, 2) IN ({', '.join(map(literal, ufs))})" if ufs else "TRUE"
+        parcial = destino.with_suffix(".parcial")
+        con = duckdb.connect()
+        total = con.execute(f"""
+            COPY (
+                SELECT {colunas}
+                FROM read_csv({literal(txt)}, header=false, auto_detect=false, delim='\\t',
+                              quote='', escape='', columns={{'linha': 'VARCHAR'}})
+                WHERE {filtro}
+            ) TO {literal(parcial)} (FORMAT parquet, COMPRESSION zstd)
+        """).fetchone()[0]
+        con.close()
+    if not total:
+        parcial.unlink()
+        raise ValueError("Nenhum registro para as UFs pedidas.")
+    parcial.replace(destino)  # só aparece com o nome final se terminou inteiro
+    return total
 
 
-def classificar(df):
-    df["CNAE_MACRO"] = df["V4013"].str[:2].map(CNAE_MACRO).fillna("Não classificado")
-    df["CNAE_MICRO"] = df["V4013"].map(CNAE_MICRO).fillna("Não classificado")
-    return df
+def ufs_do_parquet(caminho):
+    consulta = f"SELECT DISTINCT UF FROM read_parquet({literal(caminho)})"
+    return {uf for (uf,) in duckdb.connect().execute(consulta).fetchall()}
 
 
-def extrair(anos, trimestres, uf="29"):
-    """Retorna (DataFrame, lista de períodos que falharam)."""
-    partes, falhas = [], []
+def extrair(anos, trimestres, ufs=("29",), pasta=None, refazer=False, destino_banco=None):
+    """`ufs` vazio = Brasil. Trimestres já baixados são aproveitados. Retorna as falhas.
+
+    O banco só é (re)gerado quando não há falha; um banco anterior é preservado.
+    """
+    pasta = Path(pasta or r.PASTA_PARQUET)
+    pasta.mkdir(parents=True, exist_ok=True)
+    desejadas = set(ufs) or set(r.UF)
+    falhas, prontos = [], []
     for ano in anos:
         for tri in trimestres:
-            print(f"\n--- {ano} T{tri} ---")
+            destino = pasta / f"pnad_{ano}T{tri}.parquet"
+            if destino.exists() and not refazer and ufs_do_parquet(destino) == desejadas:
+                print(f"{ano} T{tri}: já existe, pulando.")
+                prontos.append(destino)
+                continue
             try:
-                with tempfile.TemporaryDirectory() as pasta:  # apagada ao sair
-                    parte = ler_zip(baixar(ano, tri, pasta), uf)
-                print(f"{len(parte)} registros da UF {uf}.")
-                partes.append(parte)
-            except (*ftplib.all_errors, zipfile.BadZipFile, ValueError, StopIteration) as erro:
-                print(f"Falhou: {erro}")
+                with tempfile.TemporaryDirectory() as temporaria:
+                    total = zip_para_parquet(baixar(ano, tri, temporaria), destino, ufs)
+                print(f"{ano} T{tri}: {total} registros.")
+                prontos.append(destino)
+            except (*ftplib.all_errors, zipfile.BadZipFile, ValueError, StopIteration,
+                    duckdb.Error) as erro:
+                print(f"{ano} T{tri} falhou: {erro}")
                 falhas.append(f"{ano} T{tri}")
-    df = classificar(pd.concat(partes, ignore_index=True)) if partes else None
-    return df, falhas
+    if prontos and not falhas:
+        print("Gerando o banco DuckDB...")
+        construir(prontos, destino_banco)  # só os períodos pedidos entram no banco
+    return falhas
 
 
 def main(argv=None):
@@ -86,18 +108,14 @@ def main(argv=None):
     parser.add_argument("--anos", type=int, nargs="+", default=ANOS_PADRAO)
     parser.add_argument("--trimestres", type=int, nargs="+", default=[1, 2, 3, 4],
                         choices=[1, 2, 3, 4])
-    parser.add_argument("--uf", default="29", help="código da UF (29 = Bahia)")
-    parser.add_argument("--saida", type=Path, default=CSV_PADRAO)
-    parser.add_argument("--permitir-incompleto", action="store_true",
-                        help="grava o CSV mesmo se algum trimestre falhar")
+    parser.add_argument("--uf", nargs="+", default=["29"], choices=["BR", *r.UF],
+                        help="códigos das UFs (29 = BA) ou BR para o país inteiro")
+    parser.add_argument("--refazer", action="store_true", help="baixa de novo o que já existe")
     args = parser.parse_args(argv)
 
-    df, falhas = extrair(args.anos, args.trimestres, args.uf)
-    if df is None:
-        raise SystemExit("Nenhum trimestre foi processado.")
-    if falhas and not args.permitir_incompleto:
-        raise SystemExit(f"CSV NÃO gravado. Falharam: {', '.join(falhas)}. "
-                         "Tente de novo ou use --permitir-incompleto.")
-    args.saida.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(args.saida, index=False, encoding="utf-8")
-    print(f"\n{args.saida}: {len(df)} linhas e {df.shape[1]} colunas.")
+    ufs = [] if "BR" in args.uf else args.uf
+    falhas = extrair(args.anos, args.trimestres, ufs, refazer=args.refazer)
+    if falhas:
+        raise SystemExit(f"Extração incompleta, banco NÃO gerado. Falharam: {', '.join(falhas)}. "
+                         "Rode de novo: os trimestres prontos são mantidos.")
+    print(f"Banco pronto: {r.BANCO}")

@@ -1,4 +1,4 @@
-from pnad_continua import estatisticas as pnad
+from pnad_continua import rotulos
 from pnad_continua.layout import LAYOUT
 
 
@@ -10,7 +10,7 @@ def test_campos_sem_sobreposicao():
 def test_nomes_unicos_e_colunas_usadas_presentes():
     nomes = [nome for nome, _, _ in LAYOUT]
     assert len(nomes) == len(set(nomes)) == 77
-    assert set(pnad.COLUNAS) <= set(nomes)
+    assert set(rotulos.COLUNAS) <= set(nomes)
 
 
 def test_posicoes_dos_campos_criticos():

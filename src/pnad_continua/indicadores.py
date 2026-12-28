@@ -1,10 +1,25 @@
-"""Fonte única das tabelas usadas nos gráficos, na análise, no Excel e no dashboard."""
+"""Fonte única das tabelas (calculadas em SQL) de gráficos, análise, Excel e dashboard."""
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
-from pnad_continua import estatisticas as pnad
+from pnad_continua import banco
+from pnad_continua import rotulos as r
+
+RENDA = "renda > 0"
+# Saúde humana (CNAE 86) e o comércio que reúne produtos farmacêuticos, médicos e cosméticos
+SAUDE = "(substr(cnae, 1, 2) = '86' OR cnae = '48071')"
+FAIXA = """CASE WHEN idade IS NULL OR idade < 14 THEN NULL
+                WHEN renda <= 0 THEN 'Sem rendimento do trabalho'
+                WHEN renda <= salario_minimo THEN 'Até 1 SM'
+                WHEN renda <= 2 * salario_minimo THEN '1 a 2 SM'
+                WHEN renda <= 3 * salario_minimo THEN '2 a 3 SM'
+                WHEN renda <= 5 * salario_minimo THEN '3 a 5 SM'
+                WHEN renda <= 10 * salario_minimo THEN '5 a 10 SM'
+                ELSE 'Mais de 10 SM' END"""
+INSTRUCOES = [*r.INSTRUCAO.values(), r.SEM_INSTRUCAO]
+RACAS = [*r.RACA.values(), r.NAO_INFORMADO]
 
 
 @dataclass(frozen=True)
@@ -30,15 +45,16 @@ class Indicador:
         return serie if self.maiores is None else serie.sort_values().tail(self.maiores)
 
 
-def resumo(df):
-    """Estatísticas das variáveis numéricas (as mesmas em todas as saídas)."""
-    linhas = {
-        "Idade": pnad.estatisticas(df, "V2009"),
-        "Horas habituais": pnad.estatisticas(df, "V4039"),
-        "Horas efetivas": pnad.estatisticas(df, "V4039C"),
-        "Renda do trabalho (> 0)": pnad.estatisticas(pnad.com_renda(df), "Renda"),
-    }
-    return pd.DataFrame.from_dict(linhas, orient="index").rename_axis("Variável")
+def resumo(con):
+    """Estatísticas das variáveis numéricas."""
+    partes = []
+    for nome, coluna, onde in [("Idade", "idade", "TRUE"), ("Horas habituais", "horas", "TRUE"),
+                               ("Horas efetivas", "horas_efetivas", "TRUE"),
+                               ("Renda do trabalho (> 0)", "renda", RENDA)]:
+        linha = banco.estatisticas(con, coluna, onde=onde)
+        linha.index = [nome]
+        partes.append(linha)
+    return pd.concat(partes).rename_axis("Variável")
 
 
 def _ordenar(tabela, ordem):
@@ -47,148 +63,68 @@ def _ordenar(tabela, ordem):
     return tabela.reindex([i for i in ordem if i in tabela.index]).rename_axis(tabela.index.name)
 
 
-def _pessoas(df, grupo, ordem=None):
-    pessoas = pnad.populacao(df, grupo)
-    percentual = 100 * pessoas / pessoas.sum()
-    tabela = pd.DataFrame({"Pessoas": pessoas, "Percentual": percentual})
-    tabela.index = tabela.index.astype(object)
-    return _ordenar(tabela.rename_axis(grupo), ordem)
+def _renda(con, grupo, ordem=None, onde=RENDA, coluna="renda"):
+    tabela = banco.estatisticas(con, coluna, (grupo,), onde, minimo=30).set_index(grupo)
+    return _ordenar(tabela[["Registros", "Média", "Mediana"]], ordem)
 
 
-def calcular(df):
-    """Todos os indicadores com dados, na ordem de apresentação."""
-    instrucao = [*pnad.INSTRUCAO.values(), pnad.SEM_INSTRUCAO]
-    raca = [*pnad.RACA.values(), pnad.NAO_INFORMADO]
-    idades = df.dropna(subset=["V2009"])
-    horas = df.dropna(subset=["V4039"])
-    idades = idades.assign(Idade=(idades["V2009"] // 5 * 5).astype(int))
-    horas = horas.assign(Horas=(horas["V4039"] // 10 * 10).astype(int))
-
-    todos_14 = "População de 14 anos ou mais"
-    geral = "Todas as idades"
-    renda = "Quem tem renda do trabalho; grupos com 30 ou mais registros"
-
-    def mediana(chave, titulo, grupo, ordem=None, **opcoes):
-        tabela = _ordenar(pnad.renda_por_grupo(df, grupo), ordem)
-        return Indicador(chave, titulo, renda, tabela, "Mediana", unidade="reais", **opcoes)
-
-    def pessoas(chave, titulo, base, dados, grupo, ordem=None, **opcoes):
-        return Indicador(chave, titulo, base, _pessoas(dados, grupo, ordem), "Pessoas", **opcoes)
-
-    lista = [
-        pessoas("faixas_rendimento", "População por faixa de renda", todos_14, df,
-                "Faixa_Renda", pnad.FAIXAS),
-        mediana("mediana_sexo", "Renda mediana por sexo", "Sexo"),
-        Indicador("media_raca", "Renda média por cor ou raça", renda,
-                  _ordenar(pnad.renda_por_grupo(df, "Raca"), raca), "Média", horizontal=True,
-                  unidade="reais"),
-        mediana("mediana_instrucao", "Renda mediana por curso mais elevado", "Instrucao", instrucao),
-        mediana("setores_renda", "Setores com maior renda mediana", "Setor", horizontal=True, maiores=10),
-        pessoas("idade", "Distribuição de idade (classes de 5 anos)", geral, idades, "Idade"),
-        pessoas("populacao_raca", "População por cor ou raça", geral, df, "Raca", raca),
-        pessoas("populacao_instrucao", "Curso mais elevado frequentado", geral, df, "Instrucao", instrucao),
-        pessoas("setores_ocupacao", "Setores com mais pessoas", "Quem informou atividade", df, "Setor",
-                horizontal=True, maiores=20),
-        pessoas("horas_habituais", "Horas habituais por semana (classes de 10 h)",
-                "Quem informou horas", horas, "Horas"),
-    ]
-    lista += _aprofundadas(df) + _visuais(df)
-    return [i for i in lista if not i.tabela.empty]
+def _pessoas(con, grupo, onde="TRUE", ordem=None, nome=None):
+    tabela = banco.populacao(con, grupo, onde).rename_axis(nome or grupo)
+    tabela["Percentual"] = 100 * tabela["Pessoas"] / tabela["Pessoas"].sum()
+    return _ordenar(tabela, ordem)
 
 
-def decimos_de_renda(df):
-    """Fatia da soma das rendas que fica com cada décimo da população com renda (ponderado)."""
-    dados = pnad.com_renda(df).dropna(subset=[pnad.PESO]).sort_values(["Renda", pnad.PESO])
-    if len(dados) < 30:
-        return pd.DataFrame(columns=["Percentual"])
-    peso = dados[pnad.PESO]
-    posicao = (peso.cumsum() - peso / 2) / peso.sum()  # ponto médio de cada registro
-    decimo = (posicao * 10).astype(int).clip(0, 9) + 1
-    massa = (dados["Renda"] * peso).groupby(decimo).sum()
-    tabela = pd.DataFrame({"Percentual": 100 * massa / massa.sum()})
-    tabela.index = [f"{d}º" for d in tabela.index]
+def _medianas_cruzadas(con, linhas):
+    """Renda mediana por (categoria, sexo); células com menos de 30 registros ficam vazias."""
+    dados = banco.estatisticas(con, "renda", (linhas, "Sexo"), RENDA, minimo=30)
+    tabela = dados.pivot(index=linhas, columns="Sexo", values="Mediana").sort_index()
+    tabela.columns.name = None
+    return tabela[sorted(tabela.columns)]
+
+
+def _percentual_mulheres(con):
+    return con.execute("""
+        SELECT Setor, COUNT(*) AS "Registros",
+               100 * COALESCE(SUM(peso) FILTER (WHERE Sexo = 'Mulher'), 0) / SUM(peso) AS "Percentual"
+        FROM recorte WHERE Setor IS NOT NULL AND peso IS NOT NULL
+        GROUP BY Setor HAVING COUNT(*) >= 30 ORDER BY "Percentual", Setor
+    """).df().set_index("Setor")
+
+
+def _razao_mulher_homem(con):
+    tabela = _medianas_cruzadas(con, "Instrucao").reindex(columns=["Homem", "Mulher"]).dropna()
+    tabela["Percentual"] = 100 * tabela["Mulher"] / tabela["Homem"]
+    return _ordenar(tabela.rename_axis("Instrucao"), INSTRUCOES)
+
+
+def decimos_de_renda(con):
+    """Fatia da soma das rendas que fica com cada décimo (ponderado)."""
+    dados = con.execute("""
+        WITH a AS (
+            SELECT renda, peso,
+                   (SUM(peso) OVER (ORDER BY renda, peso ROWS UNBOUNDED PRECEDING) - peso / 2)
+                   / SUM(peso) OVER () AS posicao,
+                   COUNT(*) OVER () AS n
+            FROM recorte WHERE renda > 0 AND peso IS NOT NULL
+        )
+        SELECT LEAST(FLOOR(posicao * 10), 9)::INTEGER + 1 AS decimo, SUM(renda * peso) AS massa
+        FROM a WHERE n >= 30 GROUP BY decimo ORDER BY decimo
+    """).df()
+    tabela = pd.DataFrame({"Percentual": 100 * dados["massa"] / dados["massa"].sum()})
+    tabela.index = [f"{d}º" for d in dados["decimo"]]
     return tabela.rename_axis("Décimo")
 
 
-def _razao_mulher_homem(df, grupo, minimo=30):
-    """Renda mediana das mulheres como % da dos homens, dentro de cada categoria."""
-    linhas = {}
-    for nome, parte in pnad.com_renda(df).groupby(grupo):
-        homens, mulheres = parte[parte["Sexo"] == "Homem"], parte[parte["Sexo"] == "Mulher"]
-        if len(homens) >= minimo and len(mulheres) >= minimo:
-            h = pnad.estatisticas(homens, "Renda")["Mediana"]
-            m = pnad.estatisticas(mulheres, "Renda")["Mediana"]
-            linhas[nome] = {"Homem": h, "Mulher": m, "Percentual": 100 * m / h}
-    tabela = pd.DataFrame.from_dict(linhas, orient="index",
-                                    columns=["Homem", "Mulher", "Percentual"])
-    return tabela.rename_axis(grupo)
-
-
-def _percentual_mulheres(df, grupo, minimo=30):
-    linhas = {}
-    for nome, parte in df.dropna(subset=[grupo, pnad.PESO]).groupby(grupo):
-        if len(parte) >= minimo:
-            mulheres = parte.loc[parte["Sexo"] == "Mulher", pnad.PESO].sum()
-            linhas[nome] = {"Registros": len(parte),
-                            "Percentual": 100 * mulheres / parte[pnad.PESO].sum()}
-    tabela = pd.DataFrame.from_dict(linhas, orient="index", columns=["Registros", "Percentual"])
-    return tabela.sort_values("Percentual").rename_axis(grupo)
-
-
-def _aprofundadas(df):
-    """Cruzamentos que alimentam as cinco abas do dashboard."""
-    instrucao = [*pnad.INSTRUCAO.values(), pnad.SEM_INSTRUCAO]
-    renda = "Quem tem renda do trabalho; grupos com 30 ou mais registros"
-
-    # Renda por hora: trabalho principal dividido pelas horas efetivas nele
-    principal = df["V403412"].fillna(0) + df["V403422"].fillna(0)
-    valido = (principal > 0) & (df["V4039C"] > 0)
-    hora = df[valido].assign(Renda=principal[valido] / (df.loc[valido, "V4039C"] * 30 / 7))
-    base_hora = "Trabalho principal, com horas efetivas na semana; grupos com 30 ou mais registros"
-
-    idade = df[df["V2009"] >= 14]
-    inicio = (idade["V2009"] // 10 * 10).astype(int)
-    idade = idade.assign(Faixa_Etaria=inicio.astype(str) + " a " + (inicio + 9).astype(str))
-    idade.loc[inicio == 10, "Faixa_Etaria"] = "14 a 19"
-    idade.loc[inicio >= 60, "Faixa_Etaria"] = "60 ou mais"
-
-    saude = df.assign(Saude=None)
-    codigo = df["V4013"].astype("string").str.zfill(5).str[:2]
-    saude.loc[codigo.notna(), "Saude"] = "Demais setores"
-    saude.loc[(codigo == "86").fillna(False), "Saude"] = "Saúde humana"
-
-    def reais(chave, titulo, base, dados, grupo, ordem=None, **opcoes):
-        tabela = _ordenar(pnad.renda_por_grupo(dados, grupo), ordem)
-        return Indicador(chave, titulo, base, tabela, "Mediana", unidade="reais", **opcoes)
-
-    def percentual(chave, titulo, base, tabela, **opcoes):
-        return Indicador(chave, titulo, base, tabela, "Percentual", unidade="percentual", **opcoes)
-
-    return [
-        reais("hora_sexo", "Renda mediana por hora, por sexo", base_hora, hora, "Sexo"),
-        reais("hora_instrucao", "Renda mediana por hora, por curso", base_hora, hora,
-              "Instrucao", instrucao),
-        reais("renda_idade", "Renda mediana por faixa etária", renda, idade, "Faixa_Etaria"),
-        reais("saude_comparacao", "Saúde e demais setores: renda mediana", renda, saude, "Saude"),
-        percentual("mulheres_setor", "Participação das mulheres em cada setor",
-                   "Quem informou atividade; setores com 30 ou mais registros",
-                   _percentual_mulheres(df, "Setor"), horizontal=True),
-        percentual("razao_sexo_instrucao", "Renda das mulheres em % da dos homens, por curso",
-                   "Medianas; 100% = igualdade; 30 ou mais registros de cada sexo",
-                   _ordenar(_razao_mulher_homem(df, "Instrucao"), instrucao)),
-        percentual("decimos_renda", "Fatia da renda total em cada décimo",
-                   "Quem tem renda do trabalho, do 1º (menor) ao 10º (maior)", decimos_de_renda(df)),
-    ]
-
-
-def lorenz(df):
-    """Curva de Lorenz (a cada 5% da população) e índice de Gini da renda do trabalho."""
-    dados = pnad.com_renda(df).dropna(subset=[pnad.PESO]).sort_values("Renda", kind="stable")
-    if len(dados) < 30:
+def lorenz(con):
+    """Curva de Lorenz (a cada 5% da população) e índice de Gini."""
+    dados = con.execute("""
+        SELECT renda, SUM(peso) AS peso, COUNT(*) AS n
+        FROM recorte WHERE renda > 0 AND peso IS NOT NULL GROUP BY renda ORDER BY renda
+    """).df()
+    if dados["n"].sum() < 30:
         return pd.DataFrame(columns=["Renda acumulada"]), float("nan")
-    peso = dados[pnad.PESO]
-    pop = np.concatenate([[0], peso.cumsum() / peso.sum()])
-    massa = (dados["Renda"] * peso).cumsum()
+    pop = np.concatenate([[0], dados["peso"].cumsum() / dados["peso"].sum()])
+    massa = (dados["renda"] * dados["peso"]).cumsum()
     renda = np.concatenate([[0], massa / massa.iloc[-1]])
     gini = 1 - float(np.sum(np.diff(pop) * (renda[1:] + renda[:-1])))
     pontos = np.arange(0, 101, 5)
@@ -197,81 +133,140 @@ def lorenz(df):
     return tabela, gini
 
 
-def _medianas_cruzadas(df, linhas, minimo=30):
-    """Renda mediana por (categoria, sexo); células com poucos registros ficam vazias."""
-    celulas = {}
-    for (linha, sexo), parte in pnad.com_renda(df).groupby([linhas, "Sexo"]):
-        if len(parte) >= minimo:
-            celulas.setdefault(linha, {})[sexo] = pnad.estatisticas(parte, "Renda")["Mediana"]
-    tabela = pd.DataFrame.from_dict(celulas, orient="index").sort_index()
-    return tabela[sorted(tabela.columns)].rename_axis(linhas)
+def _faixas_por_curso(con):
+    dados = con.execute(f"""
+        SELECT Instrucao, {FAIXA} AS faixa, SUM(peso) AS peso, COUNT(*) AS n
+        FROM recorte WHERE peso IS NOT NULL AND idade >= 14 GROUP BY ALL
+    """).df()
+    totais = dados.groupby("Instrucao")[["peso", "n"]].sum()
+    validos = totais[totais["n"] >= 30]
+    tabela = dados.pivot(index="Instrucao", columns="faixa", values="peso")
+    tabela = tabela.reindex(index=validos.index, columns=r.FAIXAS).fillna(0)
+    tabela = 100 * tabela.div(validos["peso"], axis=0)
+    tabela.columns.name = None
+    return _ordenar(tabela, INSTRUCOES)
 
 
-def _faixas_por_curso(df, minimo=30):
-    """Dentro de cada curso, o percentual de pessoas (14+) em cada faixa de renda."""
-    linhas = {}
-    for curso, parte in df.dropna(subset=["Faixa_Renda", pnad.PESO]).groupby("Instrucao"):
-        if len(parte) >= minimo:
-            pesos = parte.groupby("Faixa_Renda", observed=False)[pnad.PESO].sum()
-            linhas[curso] = (100 * pesos / pesos.sum()).to_dict()
-    tabela = pd.DataFrame.from_dict(linhas, orient="index", columns=pnad.FAIXAS)
-    ordem = [*pnad.INSTRUCAO.values(), pnad.SEM_INSTRUCAO]
-    return _ordenar(tabela.rename_axis("Instrucao"), ordem)
-
-
-def _piramide(df):
-    dados = df.dropna(subset=["V2009", pnad.PESO])
-    dados = dados[dados["Sexo"].isin(["Homem", "Mulher"])]
+def _piramide(con):
+    dados = con.execute("""
+        SELECT LEAST(idade // 5 * 5, 80) AS inicio, Sexo,
+               SUM(peso) / (SELECT COUNT(DISTINCT Periodo) FROM recorte) AS pessoas
+        FROM recorte WHERE idade IS NOT NULL AND peso IS NOT NULL AND Sexo IN ('Homem', 'Mulher')
+        GROUP BY ALL ORDER BY ALL
+    """).df()
     if dados.empty:
         return pd.DataFrame()
-    inicio = (dados["V2009"] // 5 * 5).clip(upper=80).astype(int)
-    trimestres = df["Periodo"].nunique()
-    tabela = dados.groupby([inicio, "Sexo"])[pnad.PESO].sum().unstack(fill_value=0) / trimestres
+    tabela = dados.pivot(index="inicio", columns="Sexo", values="pessoas").fillna(0)
     tabela.index = [f"{i} a {i + 4}" if i < 80 else "80 ou mais" for i in tabela.index]
     tabela.columns.name = None
     return tabela.rename_axis("Idade")
 
 
-def _setores_cruzados(df, minimo=30):
-    mulheres = _percentual_mulheres(df, "Setor", minimo)["Percentual"]
-    renda = pnad.renda_por_grupo(df, "Setor", minimo)["Mediana"]
-    pessoas = pnad.populacao(df, "Setor")
-    tabela = pd.concat({"Mulheres (%)": mulheres, "Mediana": renda, "Pessoas": pessoas},
-                       axis=1, join="inner")
-    return tabela.rename_axis("Setor")
+def _setores_cruzados(con):
+    return pd.concat({"Mulheres (%)": _percentual_mulheres(con)["Percentual"],
+                      "Mediana": _renda(con, "Setor")["Mediana"],
+                      "Pessoas": banco.populacao(con, "Setor")["Pessoas"]},
+                     axis=1, join="inner").rename_axis("Setor")
 
 
-def _visuais(df):
-    """Gráficos que cruzam mais de uma variável."""
-    renda = "Quem tem renda do trabalho; células com 30 ou mais registros"
+def calcular(con):
+    """Todos os indicadores com dados, na ordem de apresentação."""
+    lista = []
+    geral = "Todas as idades"
+    base = "Quem tem renda do trabalho; grupos com 30 ou mais registros"
+    celulas = "Quem tem renda do trabalho; células com 30 ou mais registros"
+    nominal = base + "; valores nominais"
+    base_hora = "Trabalho principal, com horas efetivas na semana; grupos com 30 ou mais registros"
 
-    evolucao = _medianas_cruzadas(df, "Periodo")
-    if len(evolucao) < 2:  # uma linha precisa de pelo menos dois períodos
+    def add(chave, titulo, legenda, tabela, coluna, **opcoes):
+        lista.append(Indicador(chave, titulo, legenda, tabela, coluna, **opcoes))
+
+    def reais(chave, titulo, legenda, tabela, **opcoes):
+        add(chave, titulo, legenda, tabela, "Mediana", unidade="reais", **opcoes)
+
+    def pessoas(chave, titulo, legenda, grupo, onde="TRUE", ordem=None, nome=None, **opcoes):
+        add(chave, titulo, legenda, _pessoas(con, grupo, onde, ordem, nome), "Pessoas", **opcoes)
+
+    def percentual(chave, titulo, legenda, tabela, **opcoes):
+        add(chave, titulo, legenda, tabela, "Percentual", unidade="percentual", **opcoes)
+
+    pessoas("faixas_rendimento", "População por faixa de renda", "População de 14 anos ou mais",
+            FAIXA, ordem=r.FAIXAS, nome="Faixa_Renda")
+    reais("mediana_sexo", "Renda mediana por sexo", base, _renda(con, "Sexo"))
+    add("media_raca", "Renda média por cor ou raça", base, _renda(con, "Raca", RACAS), "Média",
+        unidade="reais", horizontal=True)
+    reais("mediana_instrucao", "Renda mediana por curso mais elevado", base,
+          _renda(con, "Instrucao", INSTRUCOES))
+    reais("setores_renda", "Setores com maior renda mediana", base, _renda(con, "Setor"),
+          horizontal=True, maiores=10)
+    pessoas("idade", "Distribuição de idade (classes de 5 anos)", geral, "idade // 5 * 5",
+            nome="Idade")
+    pessoas("populacao_raca", "População por cor ou raça", geral, "Raca", ordem=RACAS)
+    pessoas("populacao_instrucao", "Curso mais elevado frequentado", geral, "Instrucao",
+            ordem=INSTRUCOES)
+    pessoas("setores_ocupacao", "Setores com mais pessoas", "Quem informou atividade", "Setor",
+            horizontal=True, maiores=20)
+    pessoas("horas_habituais", "Horas habituais por semana (classes de 10 h)", "Quem informou horas",
+            "horas // 10 * 10", nome="Horas")
+
+    reais("hora_sexo", "Renda mediana por hora, por sexo", base_hora,
+          _renda(con, "Sexo", onde="TRUE", coluna="renda_hora"))
+    reais("hora_instrucao", "Renda mediana por hora, por curso", base_hora,
+          _renda(con, "Instrucao", INSTRUCOES, "TRUE", "renda_hora"))
+    reais("renda_idade", "Renda mediana por faixa etária", base, _renda(con, "Faixa_Etaria"))
+    reais("saude_comparacao", "Saúde e demais setores: renda mediana", base, _renda(con, "Saude"))
+    percentual("mulheres_setor", "Participação das mulheres em cada setor",
+               "Quem informou atividade; setores com 30 ou mais registros",
+               _percentual_mulheres(con), horizontal=True)
+    percentual("razao_sexo_instrucao", "Renda das mulheres em % da dos homens, por curso",
+               "Medianas; 100% = igualdade; 30 ou mais registros de cada sexo",
+               _razao_mulher_homem(con))
+    percentual("decimos_renda", "Fatia da renda total em cada décimo",
+               "Quem tem renda do trabalho, do 1º (menor) ao 10º (maior)", decimos_de_renda(con))
+
+    evolucao = _medianas_cruzadas(con, "Periodo")
+    if len(evolucao) < 2:
         evolucao = evolucao.iloc[0:0]
-    faixas = _faixas_por_curso(df)
-    piramide = _piramide(df)
-    setores = _setores_cruzados(df)
-    raca = _medianas_cruzadas(df, "Raca")
-    curva, gini = lorenz(df)
+    faixas, piramide = _faixas_por_curso(con), _piramide(con)
+    raca = _medianas_cruzadas(con, "Raca")
+    curva, gini = lorenz(con)
 
-    def primeira(tabela, padrao):
-        return tabela.columns[0] if len(tabela.columns) else padrao
+    def primeira(tabela):
+        return tabela.columns[0] if len(tabela.columns) else "Homem"
 
-    return [
-        Indicador("evolucao_sexo", "Evolução da renda mediana por sexo",
-                  renda + "; valores nominais", evolucao, primeira(evolucao, "Homem"),
-                  unidade="reais", tipo="linha"),
-        Indicador("faixas_por_curso", "Faixas de renda dentro de cada curso",
-                  "População de 14 anos ou mais; cursos com 30 ou mais registros", faixas,
-                  pnad.FAIXAS[0], unidade="percentual", tipo="empilhada"),
-        Indicador("piramide_etaria", "Pirâmide etária", "Todas as idades; média por trimestre",
-                  piramide, primeira(piramide, "Homem"), tipo="piramide"),
-        Indicador("setores_dispersao", "Setores: presença feminina e renda",
-                  "Setores com 30 ou mais registros; o tamanho do círculo indica pessoas",
-                  setores, "Mediana", unidade="reais", tipo="dispersao"),
-        Indicador("calor_raca_sexo", "Renda mediana por cor ou raça e sexo", renda, raca,
-                  primeira(raca, "Homem"), unidade="reais", tipo="calor"),
-        Indicador("lorenz", "Curva de Lorenz",
-                  f"Quem tem renda do trabalho; índice de Gini = {gini:.3f}".replace(".", ","),
-                  curva, "Renda acumulada", unidade="percentual", tipo="lorenz"),
-    ]
+    add("evolucao_sexo", "Evolução da renda mediana por sexo", celulas + "; valores nominais",
+        evolucao, primeira(evolucao), unidade="reais", tipo="linha")
+    add("faixas_por_curso", "Faixas de renda dentro de cada curso",
+        "População de 14 anos ou mais; cursos com 30 ou mais registros", faixas, r.FAIXAS[0],
+        unidade="percentual", tipo="empilhada")
+    add("piramide_etaria", "Pirâmide etária", "Todas as idades; média por trimestre", piramide,
+        primeira(piramide), tipo="piramide")
+    add("setores_dispersao", "Setores: presença feminina e renda",
+        "Setores com 30 ou mais registros; o tamanho do círculo indica pessoas",
+        _setores_cruzados(con), "Mediana", unidade="reais", tipo="dispersao")
+    add("calor_raca_sexo", "Renda mediana por cor ou raça e sexo", celulas, raca, primeira(raca),
+        unidade="reais", tipo="calor")
+    add("lorenz", "Curva de Lorenz",
+        f"Quem tem renda do trabalho; índice de Gini = {gini:.3f}".replace(".", ","), curva,
+        "Renda acumulada", unidade="percentual", tipo="lorenz")
+
+    # Análises que dependem do volume de dados desta versão
+    if con.execute("SELECT COUNT(DISTINCT Periodo) FROM recorte").fetchone()[0] > 1:
+        add("evolucao_renda", "Evolução da renda do trabalho", nominal,
+            _renda(con, "Periodo")[["Média", "Mediana"]], "Mediana", unidade="reais", tipo="linha")
+        ocupados = con.execute("""SELECT Periodo, SUM(peso) AS "Pessoas" FROM recorte
+                                  WHERE renda > 0 GROUP BY Periodo ORDER BY Periodo""").df()
+        add("evolucao_pessoas_renda", "Pessoas com renda do trabalho", "Estimativa por trimestre",
+            ocupados.set_index("Periodo"), "Pessoas", tipo="linha")
+    if con.execute("SELECT COUNT(DISTINCT UF) FROM recorte").fetchone()[0] > 1:
+        reais("renda_uf", "Renda mediana por UF", nominal, _renda(con, "UF"), horizontal=True)
+    reais("renda_capital", "Renda mediana: capital e fora da capital", base,
+          _renda(con, "Localizacao"))
+    saude = base + "; CNAE 86 e 48071"
+    reais("saude_renda", "Saúde: renda mediana por atividade", saude,
+          _renda(con, "Atividade", onde=f"{RENDA} AND {SAUDE}"), horizontal=True)
+    reais("saude_sexo", "Saúde: renda mediana por sexo", saude,
+          _renda(con, "Sexo", onde=f"{RENDA} AND {SAUDE}"))
+    pessoas("saude_pessoas", "Saúde: pessoas por atividade", "CNAE 86 e 48071", "Atividade",
+            onde=SAUDE, horizontal=True)
+    return [i for i in lista if not i.tabela.empty]
