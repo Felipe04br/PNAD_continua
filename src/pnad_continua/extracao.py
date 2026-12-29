@@ -26,6 +26,17 @@ def escolher_arquivo(arquivos, ano, trimestre):
     return candidatos[-1]
 
 
+def codigo_uf(texto):
+    """Aceita a sigla (BA), o código do IBGE (29) ou BR."""
+    valor = texto.strip().upper()
+    siglas = {sigla: codigo for codigo, sigla in r.UF.items()}
+    if valor == "BR" or valor in r.UF:
+        return valor
+    if valor in siglas:
+        return siglas[valor]
+    raise argparse.ArgumentTypeError(f"UF inválida: {texto}. Use a sigla (ex.: BA), o código ou BR.")
+
+
 def baixar(ano, trimestre, pasta):
     with ftplib.FTP(FTP_HOST, timeout=120) as ftp:
         ftp.login()
@@ -108,8 +119,8 @@ def main(argv=None):
     parser.add_argument("--anos", type=int, nargs="+", default=ANOS_PADRAO)
     parser.add_argument("--trimestres", type=int, nargs="+", default=[1, 2, 3, 4],
                         choices=[1, 2, 3, 4])
-    parser.add_argument("--uf", nargs="+", default=["29"], choices=["BR", *r.UF],
-                        help="códigos das UFs (29 = BA) ou BR para o país inteiro")
+    parser.add_argument("--uf", nargs="+", default=["29"], type=codigo_uf,
+                        help="siglas (BA SP) ou códigos (29 35) das UFs, ou BR para o país inteiro")
     parser.add_argument("--refazer", action="store_true", help="baixa de novo o que já existe")
     args = parser.parse_args(argv)
 

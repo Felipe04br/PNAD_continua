@@ -24,12 +24,37 @@ pip install -e ".[dev]"
 
 ```bash
 pnad extrair                       # Bahia, 2023 a 2025
-pnad extrair --uf 29 26 23         # BA, PE e CE
+pnad extrair --uf BA PE CE         # várias UFs (também aceita códigos: 29 26 23)
 pnad extrair --uf BR               # Brasil inteiro (download e processamento bem maiores)
 pnad analise                       # tabelas e gráficos
 pnad relatorio                     # Excel
 pnad dashboard
 ```
+
+### Escolher anos, trimestres e estados
+
+Sem opções, `pnad extrair` baixa **2023 a 2025**, os quatro trimestres, da **Bahia**.
+
+| Opção | O que define | Padrão | Exemplo |
+|---|---|---|---|
+| `--anos` | um ou mais anos | `2023 2024 2025` | `--anos 2022 2023` |
+| `--trimestres` | um ou mais trimestres (1 a 4) | `1 2 3 4` | `--trimestres 1 2` |
+| `--uf` | siglas ou códigos das UFs, ou `BR` para o país inteiro | `BA` (29) | `--uf BA PE` |
+| `--refazer` | baixa de novo o que já existe | desligado | `--refazer` |
+
+```bash
+pnad extrair --anos 2024                          # um ano
+pnad extrair --anos 2022 2023 2024                # vários anos (separados por espaço)
+pnad extrair --anos 2024 --trimestres 1 2         # só o 1º e o 2º trimestres
+pnad extrair --anos 2023 2024 --uf BA SP          # BA e SP
+```
+
+- **O banco contém só o que foi pedido no último comando.** Se ele tem 2023 e você roda `--anos 2024`,
+  o novo banco terá apenas 2024. Para manter os dois, use `--anos 2023 2024`.
+- Os trimestres já baixados com as mesmas UFs são aproveitados.
+- Os trimestres valem para **todos** os anos informados. Se o ano em curso ainda não tem os quatro
+  publicados, a extração falha e o banco não é gerado: limite com `--trimestres`.
+- Há salário mínimo cadastrado de 2012 a 2026. A renda é nominal: comparar anos inclui a inflação.
 
 ### Regra de funcionamento
 
