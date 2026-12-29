@@ -2,6 +2,29 @@
 
 Pipeline em Python que baixa os microdados trimestrais da PNAD Contínua (IBGE), filtra uma UF (padrão: Bahia) e gera estatísticas, gráficos, relatório Excel e dashboard.
 
+> ## 🦆 Precisa de mais dados? Veja a branch [`duckdb`](../../tree/duckdb)
+> Esta versão usa **pandas** e um CSV, com uma UF por vez. A branch `duckdb` faz os cálculos em SQL
+> e foi feita para volumes maiores.
+>
+> | | Esta versão (pandas) | Branch `duckdb` |
+> |---|---|---|
+> | Cálculos | pandas | SQL (DuckDB) |
+> | Abrangência | uma UF por vez | várias UFs ou o Brasil inteiro |
+> | Armazenamento | um CSV | um Parquet por trimestre mais um banco `.duckdb` |
+> | Download interrompido | recomeça tudo | aproveita os trimestres prontos |
+> | Análises exclusivas | — | evolução da renda e das pessoas com renda, saúde por atividade, UFs, capital |
+>
+> Para trocar de versão:
+>
+> ```bash
+> git switch duckdb
+> pip install -r requirements.txt
+> pip install -e ".[dev]"
+> pnad extrair
+> ```
+>
+> A branch `duckdb` não lê o CSV desta versão: é preciso extrair de novo.
+
 ## Instalação
 
 ```bash
