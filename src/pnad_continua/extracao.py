@@ -16,6 +16,10 @@ FTP_HOST = "ftp.ibge.gov.br"
 FTP_PATH = ("/Trabalho_e_Rendimento/Pesquisa_Nacional_por_Amostra_de_Domicilios_continua/"
             "Trimestral/Microdados/{ano}/")
 ANOS_PADRAO = [2023, 2024, 2025]
+UFS = {"RO": "11", "AC": "12", "AM": "13", "RR": "14", "PA": "15", "AP": "16", "TO": "17",
+       "MA": "21", "PI": "22", "CE": "23", "RN": "24", "PB": "25", "PE": "26", "AL": "27",
+       "SE": "28", "BA": "29", "MG": "31", "ES": "32", "RJ": "33", "SP": "35", "PR": "41",
+       "SC": "42", "RS": "43", "MS": "50", "MT": "51", "GO": "52", "DF": "53"}
 
 
 def escolher_arquivo(arquivos, ano, trimestre):
@@ -25,6 +29,16 @@ def escolher_arquivo(arquivos, ano, trimestre):
     if not candidatos:
         raise FileNotFoundError(f"Não há arquivo para {ano} T{trimestre} no servidor.")
     return candidatos[-1]  # a revisão mais recente
+
+
+def codigo_uf(texto):
+    """Aceita a sigla (BA) ou o código do IBGE (29)."""
+    valor = texto.strip().upper()
+    if valor in UFS.values():
+        return valor
+    if valor in UFS:
+        return UFS[valor]
+    raise argparse.ArgumentTypeError(f"UF inválida: {texto}. Use a sigla (ex.: BA) ou o código.")
 
 
 def baixar(ano, trimestre, pasta):
@@ -86,7 +100,8 @@ def main(argv=None):
     parser.add_argument("--anos", type=int, nargs="+", default=ANOS_PADRAO)
     parser.add_argument("--trimestres", type=int, nargs="+", default=[1, 2, 3, 4],
                         choices=[1, 2, 3, 4])
-    parser.add_argument("--uf", default="29", help="código da UF (29 = Bahia)")
+    parser.add_argument("--uf", default="29", type=codigo_uf,
+                        help="sigla (BA) ou código (29) de uma UF")
     parser.add_argument("--saida", type=Path, default=CSV_PADRAO)
     parser.add_argument("--permitir-incompleto", action="store_true",
                         help="grava o CSV mesmo se algum trimestre falhar")

@@ -1,6 +1,6 @@
 # 📥 Extrator e Analisador de Microdados PNAD Contínua
 
-Pipeline em Python que baixa os microdados trimestrais da PNAD Contínua (IBGE), filtra uma UF (padrão: Bahia, código 29) e gera estatísticas, gráficos, relatório Excel e dashboard.
+Pipeline em Python que baixa os microdados trimestrais da PNAD Contínua (IBGE), filtra uma UF (padrão: Bahia) e gera estatísticas, gráficos, relatório Excel e dashboard.
 
 ## Instalação
 
@@ -17,11 +17,13 @@ A instalação com `-e` é necessária: o programa localiza `data/` e `apps/` a 
 
 ```bash
 pnad extrair                       # 2023 a 2025, todos os trimestres
-pnad extrair --anos 2025 --trimestres 1 2 --uf 26
+pnad extrair --anos 2025 --trimestres 1 2 --uf PE
 pnad analise                       # tabelas e gráficos (pasta graficos/)
 pnad relatorio                     # Relatorio_PNAD_Segmentado.xlsx
 pnad dashboard
 ```
+
+`--uf` aceita a sigla (`PE`) ou o código do IBGE (`26`), uma UF por vez.
 
 O CSV fica em `data/Banco_de_dados.csv`. Se você já tem um, mova-o para lá.
 
